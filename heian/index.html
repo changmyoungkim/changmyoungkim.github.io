@@ -27,8 +27,10 @@ h1{margin:0;font-family:var(--display);font-weight:400;font-size:clamp(48px,10vw
 .start:focus-visible{outline:3px solid #f5f2ea;outline-offset:4px}
 .start:active{opacity:.7}
 .status{min-height:1.4em;font:italic 400 14px/1.4 var(--fell);color:var(--faint);font-variant-numeric:tabular-nums}
-.bar{width:min(320px,70vw);height:1px;background:rgba(255,255,255,.12)}
-.bar i{display:block;height:100%;width:0;background:var(--dim);transition:width .3s}
+.bar{width:min(320px,70vw);height:3px;background:rgba(255,255,255,.14);overflow:hidden;position:relative}
+.bar i{display:block;height:100%;width:0;background:var(--paper);transition:width .3s}
+.bar.busy i{width:35%!important;position:absolute;animation:slide 1.4s ease-in-out infinite}
+@keyframes slide{0%{left:-35%}100%{left:100%}}
 .keys{position:absolute;left:0;right:0;bottom:calc(14px + env(safe-area-inset-bottom,0px));text-align:center;font:italic 400 13px/1.6 var(--fell);color:var(--faint);padding:0 16px}
 .fs{position:absolute;right:calc(14px + env(safe-area-inset-right,0px));top:calc(14px + env(safe-area-inset-top,0px));font:600 12px system-ui,sans-serif;color:var(--paper);background:rgba(0,0,0,.5);border:1px solid rgba(255,255,255,.2);padding:7px 12px;cursor:pointer}
 .fs[hidden]{display:none!important}
@@ -55,7 +57,7 @@ body.playing .keys{display:none}
     <p class="lede">「지옥변」·「라쇼몽」·「덤불 속」·「참마죽」<cite>Hell Screen · Rashōmon · In a Grove · Yam Gruel</cite></p>
     <button class="start" id="start" type="button">성문으로 간다</button>
     <div class="bar" id="bar" hidden><i id="barFill"></i></div>
-    <div class="status" id="status">about 60 MB · 소리가 나옵니다</div>
+    <div class="status" id="status">about 80 MB · 소리가 나옵니다</div>
   </div>
   <button class="fs" id="fs" type="button" hidden>전체 화면</button>
   <div class="keys" id="keys"><span class="kb">클릭 · Space 다음 &nbsp;·&nbsp; 1 2 3 행동 고르기 &nbsp;·&nbsp; N 수첩 &nbsp;·&nbsp; M 소리 &nbsp;·&nbsp; Esc 메뉴</span><span class="touchhint">화면을 탭하면 다음 장면 · 오른쪽 위 ≡ 메뉴</span></div>
@@ -72,6 +74,23 @@ var statusEl = document.getElementById('status');
 var bar = document.getElementById('bar'), barFill = document.getElementById('barFill');
 var canvas = document.getElementById('canvas');
 var started = false;
+function msg(ko, en) { return (typeof L === 'function') ? L(ko, en) : ko; }
+// 내려받기가 끝나도 게임이 그림·소리를 펼치는 동안 화면이 검다 → 첫 그리기(drawArrays/drawElements)까지 안내를 남긴다 (12-02)
+var drew = false;
+(function () {
+  var g = HTMLCanvasElement.prototype.getContext;
+  HTMLCanvasElement.prototype.getContext = function (t, a) {
+    var c = g.call(this, t, a);
+    if (c && !c.__gnHook && /webgl/.test(t)) {
+      c.__gnHook = 1;
+      ['drawArrays', 'drawElements'].forEach(function (f) {
+        var o = c[f];
+        if (o) c[f] = function () { drew = true; c[f] = o; return o.apply(c, arguments); };
+      });
+    }
+    return c;
+  };
+})();
 
 function setStatus(t) { statusEl.textContent = t; }
 
@@ -97,7 +116,7 @@ var Module = {
   })(),
   setStatus: function (text) {
     var m = /\((\d+(?:\.\d+)?)\/(\d+)\)/.exec(text || '');
-    if (m) { barFill.style.width = (100 * m[1] / m[2]).toFixed(0) + '%'; setStatus('내려받는 중…'); }
+    if (m) { lastDl = Date.now(); var pct = (100 * m[1] / m[2]).toFixed(0); barFill.style.width = pct + '%'; setStatus(msg('내려받는 중… ', 'Downloading… ') + pct + '% · ' + (m[1] / 1048576).toFixed(0) + ' / ' + (m[2] / 1048576).toFixed(0) + ' MB'); }
     else if (text) setStatus('준비하는 중…');
   },
   totalDependencies: 0,
@@ -105,9 +124,24 @@ var Module = {
   monitorRunDependencies: function (left) {
     this.remainingDependencies = left;
     this.totalDependencies = Math.max(this.totalDependencies, left);
-    if (left === 0) ready();
+    if (left === 0) waitFirstFrame();
   }
 };
+
+var waitT0 = 0, lastDl = 0;
+function waitFirstFrame() {
+  if (waitT0) return;
+  waitT0 = Date.now();
+  bar.classList.add('busy');
+  (function tick() {
+    if (Date.now() - lastDl < 1500) { waitT0 = Date.now(); bar.classList.remove('busy'); setTimeout(tick, 250); return; }  // 아직 내려받는 중이면 그 문구를 덮지 않는다
+    bar.classList.add('busy');
+    var sec = Math.round((Date.now() - waitT0) / 1000);
+    if (drew || sec > 90) { bar.classList.remove('busy'); ready(); return; }
+    setStatus(msg('그림을 펼치는 중… ', 'Unpacking pictures… ') + sec + msg('초', 's'));
+    setTimeout(tick, 250);
+  })();
+}
 
 function ready() {
   gate.hidden = true;
